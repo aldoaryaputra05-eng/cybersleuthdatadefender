@@ -9,6 +9,9 @@ RUN apt-get update && apt-get install -y \
 # Aktifkan mod_rewrite Apache untuk routing Laravel
 RUN a2enmod rewrite
 
+# Ubah port Apache dari 80 ke 7860 (Wajib untuk Hugging Face Spaces)
+RUN sed -i 's/80/7860/g' /etc/apache2/sites-available/000-default.conf /etc/apache2/ports.conf
+
 # Arahkan DocumentRoot Apache ke folder public Laravel
 ENV APACHE_DOCUMENT_ROOT /var/www/html/public
 RUN sed -ri -e 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf
@@ -24,11 +27,10 @@ COPY . .
 # Install package Laravel
 RUN composer install --no-dev --optimize-autoloader --no-interaction
 
-# Atur izin folder storage & cache
+# Atur izin folder storage & cache agar bisa ditulis oleh web server
 RUN chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache \
     && chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache
 
-# Render menggunakan port dinamis (default 80 jika tidak diset)
-EXPOSE 80
+EXPOSE 7860
 
 CMD php artisan config:cache && php artisan route:cache && php artisan migrate --force && apache2-foreground
