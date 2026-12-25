@@ -4,6 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 
+    <!-- Web App Fullscreen (PWA Ringan Android & iPhone) -->
+    <link rel="manifest" href="{{ asset('manifest.json') }}">
+    <meta name="theme-color" content="#020817">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Cyber Sleuth">
+    <link rel="apple-touch-icon" href="{{ asset('images/ui/13_helper_drone.png') }}">
+
     {{-- CSRF Token — Dipakai oleh JS fetch() sebagai header X-CSRF-TOKEN --}}
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
@@ -201,7 +210,7 @@
                         <i class="fas fa-map-marker-alt text-sky-400 mr-1.5"></i>
                         <span id="profile-agent-chapter">Prologue: Security Gate</span>
                     </div>
-                    <button id="btn-toggle-fullscreen" class="w-10 h-10 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-sky-300 flex items-center justify-center transition" title="Layar Penuh (F11)">
+                    <button type="button" id="btn-toggle-fullscreen" class="js-fullscreen-toggle w-10 h-10 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-slate-700 text-sky-300 flex items-center justify-center transition" title="Perbesar Layar (Fullscreen)" aria-label="Perbesar Layar" aria-pressed="false">
                         <i class="fas fa-expand"></i>
                     </button>
                     <button id="btn-logout-top" onclick="handleLogout()"
@@ -334,6 +343,9 @@
                             <i class="fas fa-book-bookmark mr-1.5 text-amber-400"></i>
                             <span class="hidden sm:inline">CASE NOTEBOOK [TAB]</span>
                             <span class="sm:hidden">NOTEBOOK</span>
+                        </button>
+                        <button type="button" id="btn-hud-fullscreen" class="js-fullscreen-toggle w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-sky-500/40 text-sky-300 flex items-center justify-center shadow-lg transition" title="Perbesar Layar (Fullscreen)" aria-label="Perbesar Layar" aria-pressed="false">
+                            <i class="fas fa-expand"></i>
                         </button>
                         <button id="btn-exit-to-title" class="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-rose-950 border border-slate-700 text-slate-300 hover:text-rose-400 flex items-center justify-center transition" title="Kembali ke Title Screen">
                             <i class="fas fa-door-open"></i>

@@ -12,6 +12,8 @@ class UIController {
     constructor() {
         this.currentUser = null;
         this.activeScreen = 'screen-login'; // 'screen-login' | 'screen-title' | 'screen-game'
+        this._shownIosFullscreenToast = false;
+        this._iosToastTimer = null;
         this.init();
     }
 
@@ -172,18 +174,221 @@ class UIController {
             });
         });
 
-        // Tombol Fullscreen di pojok kanan atas
-        const btnFullscreen = document.getElementById('btn-toggle-fullscreen');
-        if (btnFullscreen) {
-            btnFullscreen.addEventListener('click', () => {
-                window.soundEngine.playClick();
-                if (!document.fullscreenElement) {
-                    document.documentElement.requestFullscreen().catch(() => {});
-                } else {
-                    document.exitFullscreen().catch(() => {});
-                }
+        // Tombol Fullscreen Hybrid (pojok kanan atas Title Screen & HUD Game)
+        const fullscreenBtns = document.querySelectorAll('.js-fullscreen-toggle, #btn-toggle-fullscreen, #btn-hud-fullscreen');
+        fullscreenBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                // Panggil toggleFullscreen secara sinkron tepat di dalam event click agar diizinkan mobile browser
+                this.toggleFullscreen(e);
+                try {
+                    if (window.soundEngine) window.soundEngine.playClick();
+                } catch (audioErr) {}
             });
+        });
+
+        ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(evt => {
+            document.addEventListener(evt, () => {
+                this.syncFullscreenUI();
+                try {
+                    window.dispatchEvent(new Event('resize'));
+                } catch (e) {}
+            });
+        });
+        this.syncFullscreenUI();
+    }
+
+    /**
+     * Mengambil elemen yang sedang berada dalam mode native fullscreen lintas prefix browser
+     */
+    getNativeFullscreenElement() {
+        return document.fullscreenElement
+            || document.webkitFullscreenElement
+            || document.mozFullScreenElement
+            || document.msFullscreenElement
+            || null;
+    }
+
+    /**
+     * Hybrid Fullscreen Handler: mendukung Desktop, Android Chrome, & fallback WebKit/iPhone
+     * Dipanggil langsung secara sinkron dari event click (tanpa await / setTimeout sebelumnya)
+     */
+    toggleFullscreen() {
+        const root = document.documentElement;
+        const nativeFsEl = this.getNativeFullscreenElement();
+        const isPseudoActive = Boolean(
+            root?.classList?.contains('is-pseudo-fullscreen')
+            || document.body?.classList?.contains('is-pseudo-fullscreen')
+        );
+
+        if (nativeFsEl || isPseudoActive) {
+            if (nativeFsEl) {
+                try {
+                    const exitMethod = document.exitFullscreen
+                        || document.webkitExitFullscreen
+                        || document.mozCancelFullScreen
+                        || document.msExitFullscreen;
+                    if (typeof exitMethod === 'function') {
+                        const exitResult = exitMethod.call(document);
+                        if (exitResult && typeof exitResult.catch === 'function') {
+                            exitResult.catch(() => {});
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[UIController] Exit fullscreen fallback:', e);
+                }
+            }
+
+            root?.classList?.remove('is-pseudo-fullscreen');
+            document.body?.classList?.remove('is-pseudo-fullscreen');
+
+            try {
+                if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+                    screen.orientation.unlock();
+                }
+            } catch (e) {}
+
+            this.syncFullscreenUI();
+            try {
+                window.dispatchEvent(new Event('resize'));
+            } catch (e) {}
+            return;
         }
+
+        const lockMobileLandscape = () => {
+            try {
+                const isMobile = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
+                    || window.innerWidth <= 900;
+                if (isMobile && screen.orientation && typeof screen.orientation.lock === 'function') {
+                    const lockPromise = screen.orientation.lock('landscape');
+                    if (lockPromise && typeof lockPromise.catch === 'function') {
+                        lockPromise.catch(() => {});
+                    }
+                }
+            } catch (e) {}
+        };
+
+        // Panggil native fullscreen API secara sinkron di callstack user click
+        try {
+            let fsPromise = null;
+
+            if (typeof root.requestFullscreen === 'function') {
+                try {
+                    fsPromise = root.requestFullscreen({ navigationUI: 'hide' });
+                } catch (optErr) {
+                    fsPromise = root.requestFullscreen();
+                }
+            } else if (typeof root.webkitRequestFullscreen === 'function') {
+                fsPromise = root.webkitRequestFullscreen();
+            } else if (typeof root.msRequestFullscreen === 'function') {
+                fsPromise = root.msRequestFullscreen();
+            } else if (typeof root.mozRequestFullScreen === 'function') {
+                fsPromise = root.mozRequestFullScreen();
+            } else {
+                // Native Fullscreen API tidak tersedia (mis. iPhone Safari / Chrome iOS WebKit)
+                this.activatePseudoFullscreenFallback(true);
+                return;
+            }
+
+            if (fsPromise && typeof fsPromise.then === 'function') {
+                fsPromise.then(() => {
+                    lockMobileLandscape();
+                    this.syncFullscreenUI();
+                    try {
+                        window.dispatchEvent(new Event('resize'));
+                    } catch (e) {}
+                }).catch((err) => {
+                    console.warn('[UIController] Native fullscreen rejected, menggunakan pseudo-fullscreen:', err);
+                    this.activatePseudoFullscreenFallback(true);
+                });
+            } else {
+                // Safari lama yang tidak mengembalikan Promise dari webkitRequestFullscreen
+                lockMobileLandscape();
+                this.syncFullscreenUI();
+                try {
+                    window.dispatchEvent(new Event('resize'));
+                } catch (e) {}
+            }
+        } catch (err) {
+            console.warn('[UIController] Fullscreen API error, mengaktifkan fallback:', err);
+            this.activatePseudoFullscreenFallback(true);
+        }
+    }
+
+    /**
+     * Fallback layar penuh khusus iPhone / iOS WebKit atau browser yang menolak Fullscreen API
+     */
+    activatePseudoFullscreenFallback(showIosTip = true) {
+        const root = document.documentElement;
+        root?.classList?.add('is-pseudo-fullscreen');
+        document.body?.classList?.add('is-pseudo-fullscreen');
+
+        try {
+            window.scrollTo(0, 1);
+        } catch (e) {}
+
+        this.syncFullscreenUI();
+        try {
+            window.dispatchEvent(new Event('resize'));
+        } catch (e) {}
+
+        if (showIosTip && !this._shownIosFullscreenToast) {
+            this._shownIosFullscreenToast = true;
+            this.showFullscreenIosToast();
+        }
+    }
+
+    /**
+     * Toast petunjuk singkat sekali pakai untuk iPhone / iOS WebKit (non-blocking, auto-hide 5s)
+     */
+    showFullscreenIosToast() {
+        let toast = document.getElementById('fullscreen-ios-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'fullscreen-ios-toast';
+            toast.setAttribute('role', 'status');
+            toast.className = 'px-3.5 py-2.5 rounded-xl bg-slate-900/95 border border-sky-400/50 text-sky-100 text-xs font-code shadow-2xl backdrop-blur-md flex items-center gap-2 transition-opacity duration-300';
+            toast.innerHTML = '<i class="fas fa-mobile-screen-button text-sky-400 flex-shrink-0"></i><span>Di iPhone: ketuk <strong>Bagikan</strong> &rarr; <strong>Tambah ke Layar Utama</strong> untuk layar penuh tanpa address bar.</span>';
+            document.body.appendChild(toast);
+        }
+
+        toast.style.opacity = '1';
+        toast.classList.remove('hidden');
+
+        if (this._iosToastTimer) {
+            clearTimeout(this._iosToastTimer);
+        }
+        this._iosToastTimer = setTimeout(() => {
+            if (toast) {
+                toast.style.opacity = '0';
+                setTimeout(() => {
+                    if (toast) toast.classList.add('hidden');
+                }, 300);
+            }
+        }, 5000);
+    }
+
+    /**
+     * Menyinkronkan ikon ([ ] <-> compress) & status aktif seluruh tombol fullscreen
+     */
+    syncFullscreenUI() {
+        const root = document.documentElement;
+        const isActive = Boolean(
+            this.getNativeFullscreenElement()
+            || root?.classList?.contains('is-pseudo-fullscreen')
+            || document.body?.classList?.contains('is-pseudo-fullscreen')
+        );
+
+        const buttons = document.querySelectorAll('.js-fullscreen-toggle, #btn-toggle-fullscreen, #btn-hud-fullscreen');
+        buttons.forEach(btn => {
+            btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            btn.title = isActive ? 'Keluar dari Layar Penuh' : 'Perbesar Layar (Fullscreen)';
+            btn.classList.toggle('is-fullscreen-active', isActive);
+            const icon = btn.querySelector('i');
+            if (icon) {
+                icon.classList.toggle('fa-expand', !isActive);
+                icon.classList.toggle('fa-compress', isActive);
+            }
+        });
     }
 
     /**

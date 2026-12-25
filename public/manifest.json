@@ -1,0 +1,25 @@
+{
+    "name": "Cyber Sleuth: Data Defender",
+    "short_name": "Cyber Sleuth",
+    "description": "Media Pembelajaran Informatika 2D Top-Down RPG: Investigasi Digital, Analisis Data, dan Keamanan Siber.",
+    "start_url": "/",
+    "scope": "/",
+    "display": "fullscreen",
+    "orientation": "any",
+    "theme_color": "#020817",
+    "background_color": "#020817",
+    "icons": [
+        {
+            "src": "/images/ui/13_helper_drone.png",
+            "sizes": "139x159",
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "/images/ui/03_keycard_lv1.png",
+            "sizes": "102x155",
+            "type": "image/png",
+            "purpose": "any"
+        }
+    ]
+}
