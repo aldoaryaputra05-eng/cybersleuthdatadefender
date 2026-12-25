@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="csrf-token" content="verify-token">
+    <title>VERIFY — Lobby Render</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="/assets/css/game.css">
+    <style>
+        html, body { margin: 0; height: 100%; background: #060A12; }
+        #world-canvas { display: block; width: 100vw; height: 100vh; }
+    </style>
+</head>
+<body>
+    <canvas id="world-canvas"></canvas>
+
+    <!-- HUD minimal agar updateHUD() punya target -->
+    <div style="position:fixed;top:12px;left:12px;color:#fff;font-family:monospace;font-size:12px;z-index:20;">
+        <div id="hud-room-name">LOBBY & SECURITY GATE</div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px;">
+            <span id="hud-keycard-badge">
+                <img id="hud-keycard-icon" class="hidden" style="width:14px;height:14px;" src="/images/ui/03_keycard_lv1.png" alt="keycard">
+                <span id="hud-keycard-level-text">Level 0</span>
+            </span>
+            <div>
+                <img id="hud-padlock-locked" style="width:14px;height:14px;" src="/images/ui/07_padlock_locked_red_top.png" alt="locked">
+                <img id="hud-padlock-unlocked" class="hidden" style="width:14px;height:14px;" src="/images/ui/06_padlock_unlocked_green_top.png" alt="unlocked">
+            </div>
+        </div>
+        <div style="margin-top:6px;">
+            <img id="hud-quest-icon" style="width:14px;height:14px;" src="/images/ui/01_quest_exclamation_bubble.png" alt="quest">
+            <img id="hud-intel-icon" style="width:14px;height:14px;" src="/images/ui/02_intel_folder_search.png" alt="intel">
+        </div>
+        <div id="hud-clearance-bar" style="width:0;height:2px;background:#10B981;"></div>
+        <div id="debug-state" style="margin-top:8px;color:#94a3b8;">state...</div>
+    </div>
+
+    <div id="world-interaction-prompt" class="hidden" style="position:fixed;bottom:20px;left:50%;transform:translateX(-50%);color:#7dd3fc;font-family:monospace;font-size:13px;z-index:20;"></div>
+
+    <div id="rpg-dialog-box" class="hidden"></div>
+    <div id="dialog-speaker-name"></div>
+    <div id="dialog-speaker-role"></div>
+    <div id="dialog-speech-text"></div>
+    <div id="dialog-speaker-avatar"></div>
+
+    <!-- Overlay mini-game (dipakai modal misi 0) -->
+    <div id="modal-minigame-overlay" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md items-center justify-center p-3 sm:p-5"
+         style="display:none;position:fixed;inset:0;background:rgba(2,6,23,.88);z-index:50;align-items:center;justify-content:center;padding:16px;">
+        <div id="minigame-card-box" style="max-width:768px;width:100%;max-height:92vh;overflow:auto;background:#0f172a;border:1px solid #1e293b;border-radius:16px;padding:20px;color:#e2e8f0;">
+            <h3 id="minigame-title" style="font-size:15px;font-weight:700;">MINI-GAME</h3>
+            <p id="minigame-desc" style="font-size:11px;color:#94a3b8;margin-bottom:10px;"></p>
+            <div id="minigame-content-area"></div>
+        </div>
+        <button id="btn-close-minigame" style="position:absolute;top:12px;right:12px;">X</button>
+    </div>
+
+    <script src="/assets/js/asset-config.js"></script>
+    <script src="/assets/js/audio.js"></script>
+    <script src="/assets/js/maps/room-0-lobby.js"></script>
+    <script src="/assets/js/minigames/mission-0-prologue.js"></script>
+    <script src="/assets/js/world-engine.js"></script>
+
+    <script>
+        // Boot engine langsung di lobby tanpa autentikasi (hanya untuk verifikasi render).
+        window.worldEngine = new WorldEngine('world-canvas');
+        window.worldEngine.start({
+            current_chapter: 0,
+            selected_character: 'AG-01',
+            nama_lengkap: 'Agen Verifikasi',
+            collected_intel: []
+        });
+        window.worldEngine.player.x = 336;
+        window.worldEngine.player.y = 330;
+
+        // Readout state untuk verifikasi pintu & chapter
+        setInterval(() => {
+            const engine = window.worldEngine;
+            const door = engine.doors.find(d => d.id === 'door_0_1');
+            const doorCollider = engine.obstacles.some(o => o.isDoorCollider && o.doorId === 'door_0_1');
+            document.getElementById('debug-state').textContent =
+                `chapter=${engine.currentChapter} doorLocked=${door.isLocked} doorCollider=${doorCollider} keycard=${window.GameMissions.mission0.hasKeycardLv1()}`;
+        }, 400);
+
+        // Auto-buka modal misi 0 bila query ?modal=1
+        if (new URLSearchParams(location.search).get('modal') === '1') {
+            setTimeout(() => window.GameMissions.mission0.openModal(), 300);
+        }
+    </script>
+</body>
+</html>
