@@ -14,7 +14,7 @@
         .font-code  { font-family: 'JetBrains Mono', monospace; }
     </style>
 </head>
-<body class="min-h-screen flex items-center justify-center p-4">
+<body class="min-h-[100dvh] flex items-center justify-center p-4 overflow-y-auto">
     <div class="w-full max-w-md bg-slate-900 border border-sky-500/40 rounded-2xl p-6 sm:p-8 shadow-2xl shadow-sky-950">
         <div class="text-center mb-6">
             <div class="w-16 h-16 mx-auto rounded-2xl bg-sky-500/20 border-2 border-sky-400 flex items-center justify-center text-sky-400 text-2xl shadow-lg shadow-sky-500/30 mb-3">

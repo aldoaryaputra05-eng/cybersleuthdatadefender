@@ -38,18 +38,18 @@
 <body class="bg-slate-950 text-slate-100 cyber-grid-bg overflow-hidden select-none">
 
     <!-- Canvas Partikel Cyber Ambient di Latar Belakang (Login & Title) -->
-    <canvas id="bg-cyber-canvas" class="canvas-container"></canvas>
+    <canvas id="bg-cyber-canvas" class="canvas-container fixed inset-0 w-full h-full pointer-events-none z-0" style="position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0;"></canvas>
 
     <!-- Master Game Viewport Container (100vw x 100dvh) -->
-    <div id="game-viewport" class="relative w-screen h-[100dvh] overflow-hidden flex flex-col justify-between z-10">
+    <div id="game-viewport" class="relative w-screen min-h-[100dvh] h-[100dvh] overflow-x-hidden flex flex-col justify-between z-10">
 
         <!-- =================================================================== -->
         <!-- SCREEN 1: GATEKEEPER LOGIN (SC-01) — FIT 100DVH, SAFE SCROLL MOBILE -->
         <!-- =================================================================== -->
-        <section id="screen-login" class="w-full h-full flex items-center justify-center p-3 overflow-y-auto custom-scroll">
+        <section id="screen-login" class="w-full h-[100dvh] flex items-center justify-center p-4 overflow-y-auto custom-scroll" style="height: 100dvh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; overflow-y: auto;">
 
             <!-- Terminal Autentikasi Futuristik -->
-            <div id="terminal-auth-box" class="relative w-full max-w-md p-5 rounded-2xl bg-slate-900/95 cyber-modal cyber-border-blue transition-all duration-300 overflow-hidden">
+            <div id="terminal-auth-box" class="relative my-auto w-full max-w-md p-5 rounded-2xl bg-slate-900/95 cyber-modal cyber-border-blue transition-all duration-300">
 
                 <!-- Tab Switcher di Dalam Kartu -->
                 <div id="auth-tabs" class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950/90 border border-slate-800 mb-3.5">

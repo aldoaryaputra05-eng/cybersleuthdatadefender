@@ -35,8 +35,8 @@ html, body {
 }
 
 #game-viewport {
-    height: 100vh;
-    height: 100dvh;
+    min-height: 100vh;
+    min-height: 100dvh;
 }
 
 /* Tipografi Khusus Cyber */
@@ -187,7 +187,7 @@ html, body {
 
 /* Partikel Cyber Digital di Canvas */
 .canvas-container {
-    position: absolute;
+    position: fixed;
     top: 0;
     left: 0;
     width: 100%;
