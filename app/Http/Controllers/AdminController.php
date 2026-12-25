@@ -263,10 +263,20 @@ class AdminController extends Controller
         try {
             DB::beginTransaction();
 
-            // 1. Hapus log misi seluruh siswa
-            DB::statement('DELETE ml FROM mission_logs ml JOIN users u ON ml.user_id = u.id WHERE u.role = "student"');
+            $studentIds = User::where('role', 'student')->pluck('id');
 
-            // 2. Reset atribut siswa ke nol
+            if ($studentIds->isNotEmpty()) {
+                // 1. Hapus log misi seluruh siswa (lintas PostgreSQL & MySQL)
+                MissionLog::whereIn('user_id', $studentIds)->delete();
+
+                // 2. Hapus semua koleksi karakter kecuali AG-01
+                DB::table('user_characters')
+                    ->whereIn('user_id', $studentIds)
+                    ->where('character_code', '!=', 'AG-01')
+                    ->delete();
+            }
+
+            // 3. Reset atribut siswa ke nol
             User::where('role', 'student')->update([
                 'sleuth_xp'          => 0,
                 'cyber_credits'      => 0,
@@ -274,9 +284,6 @@ class AdminController extends Controller
                 'accuracy_avg'       => 0.00,
                 'selected_character' => 'AG-01',
             ]);
-
-            // 3. Hapus semua koleksi karakter kecuali AG-01
-            DB::statement('DELETE uc FROM user_characters uc JOIN users u ON uc.user_id = u.id WHERE u.role = "student" AND uc.character_code != "AG-01"');
 
             DB::commit();
 

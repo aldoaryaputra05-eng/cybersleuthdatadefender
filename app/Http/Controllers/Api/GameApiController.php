@@ -173,11 +173,10 @@ class GameApiController extends Controller
         $action = $request->input('action', 'login');
 
         return match ($action) {
-            'login'       => $this->authLogin($request),
-            'register'    => $this->authRegister($request),
-            'logout'      => $this->authLogout($request),
-            'session', 'check'      => $this->authSession($request),
-            default       => $this->errorResponse('Aksi autentikasi tidak valid.', 400),
+            'login', 'register' => $this->authLogin($request),
+            'logout'            => $this->authLogout($request),
+            'session', 'check'  => $this->authSession($request),
+            default             => $this->errorResponse('Aksi autentikasi tidak valid.', 400),
         };
     }
 
