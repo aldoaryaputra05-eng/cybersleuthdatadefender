@@ -161,7 +161,7 @@
                 'Data transaksi digital tidak bisa diproses jika potongan teks bercampur aduk.',
                 'Gunakan Terminal Scraper di seberang kanan ruangan untuk memindahkan potongan data ke kolom database yang tepat (Waktu, Pengirim, Nominal, Tujuan)!'
             ],
-            postDialogue: 'Tabel database tersusun rapi dengan tipe data yang valid. Keycard Level 3 telah diberikan!'
+            postDialogue: 'Tabel database tersusun rapi dengan tipe data yang valid. Keycard Level 4 telah diberikan!'
         }
     ];
 

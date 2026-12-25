@@ -29,6 +29,7 @@ class GameApiController extends Controller
             'npc_role'      => 'Penjaga Gerbang',
             'terminal_name' => 'Terminal Registrasi & 2FA',
             'badge'         => 'Gatekeeper',
+            'keycard'       => 'Keycard Level 1',
             'topic'         => 'Keamanan Akses & Autentikasi',
             'door_unlock'   => 'Pintu Ruang Komunikasi',
         ],
@@ -40,7 +41,7 @@ class GameApiController extends Controller
             'npc_role'      => 'Kepala Divisi Jaringan',
             'terminal_name' => 'Meja Inbox (Email Sorter)',
             'badge'         => 'Phishing Hunter',
-            'keycard'       => 'Keycard Level 1',
+            'keycard'       => 'Keycard Level 2',
             'topic'         => 'Identifikasi Phishing & Rekayasa Sosial',
             'door_unlock'   => 'Pintu Ruang Server',
         ],
@@ -52,7 +53,7 @@ class GameApiController extends Controller
             'npc_role'      => 'Teknisi Keamanan',
             'terminal_name' => 'Konsol Dekripsi (Cipher Wheel)',
             'badge'         => 'Crypto Breaker',
-            'keycard'       => 'Keycard Level 2',
+            'keycard'       => 'Keycard Level 3',
             'topic'         => 'Kriptografi & Caesar Cipher',
             'door_unlock'   => 'Pintu Ruang Arsip',
         ],
@@ -64,7 +65,7 @@ class GameApiController extends Controller
             'npc_role'      => 'Pengelola Data',
             'terminal_name' => 'Terminal Scraper (Data Scraper)',
             'badge'         => 'Data Collector',
-            'keycard'       => 'Keycard Level 3',
+            'keycard'       => 'Keycard Level 4',
             'topic'         => 'Pengumpulan Data & Relasi Database',
             'door_unlock'   => 'Pintu Ruang Analitik Keuangan',
         ],
@@ -156,6 +157,56 @@ class GameApiController extends Controller
             return null;
         }
         return User::find($userId);
+    }
+
+    /**
+     * Normalisasi dan rekonsiliasi data progres user (single source of truth).
+     * Jika mission_logs mencatat chapter N sudah selesai tetapi current_chapter
+     * di tabel users tertinggal, otomatis sinkronkan ke GREATEST(current_chapter, N+1).
+     */
+    private function buildEnrichedUserData(User $user, bool $includeRole = false): array
+    {
+        $completedMissions = MissionLog::where('user_id', $user->id)
+            ->pluck('chapter')
+            ->map(fn ($ch) => (int) $ch)
+            ->filter(fn ($ch) => $ch >= 0 && $ch <= 5)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        $maxCompleted = !empty($completedMissions) ? max($completedMissions) : -1;
+        $derivedLevel = ($maxCompleted >= 0) ? ($maxCompleted >= 5 ? 6 : $maxCompleted + 1) : 0;
+        $currentChapter = (int) ($user->current_chapter ?? 0);
+        $reconciledLevel = max($currentChapter, $derivedLevel);
+
+        if ($reconciledLevel > $currentChapter) {
+            DB::table('users')->where('id', $user->id)->update([
+                'current_chapter' => DB::raw("GREATEST(COALESCE(current_chapter, 0), {$reconciledLevel})"),
+                'updated_at'      => now(),
+            ]);
+            $user->current_chapter = $reconciledLevel;
+        }
+
+        if ($includeRole) {
+            $user->makeVisible(['role']);
+        }
+
+        $unlockedCharacters = $user->unlockedCharacters()->get(['characters.code', 'characters.name', 'characters.color_accent']);
+
+        $userData                        = $user->toArray();
+        $userData['id']                  = (int) $user->id;
+        $userData['sleuth_xp']           = (int) ($user->sleuth_xp ?? 0);
+        $userData['cyber_credits']       = (int) ($user->cyber_credits ?? 0);
+        $userData['accuracy_avg']        = (float) ($user->accuracy_avg ?? 0);
+        $userData['current_chapter']     = $reconciledLevel;
+        $userData['unlocked_level']      = $reconciledLevel;
+        $userData['keycard_level']       = $reconciledLevel;
+        $userData['completed_missions']  = $completedMissions;
+        $userData['rank_info']           = $user->getAgentRank();
+        $userData['unlocked_characters'] = $unlockedCharacters;
+
+        return $userData;
     }
 
     // =========================================================================
@@ -251,11 +302,7 @@ class GameApiController extends Controller
         $request->session()->put('user_nisn', $user->nisn);
         $request->session()->put('user_role', $user->role);
 
-        $unlockedCharacters = $user->unlockedCharacters()->get(['characters.code', 'characters.name', 'characters.color_accent']);
-
-        $userData              = $user->toArray();
-        $userData['rank_info'] = $user->getAgentRank();
-        $userData['unlocked_characters'] = $unlockedCharacters;
+        $userData = $this->buildEnrichedUserData($user);
 
         $message = $isNew
             ? 'Registrasi Agen Berhasil. Selamat bertugas di Cyber HQ!'
@@ -275,10 +322,7 @@ class GameApiController extends Controller
             return $this->successResponse(['logged_in' => false, 'user' => null], 'Tidak ada sesi agen aktif.');
         }
 
-        $unlockedCharacters    = $user->unlockedCharacters()->get(['characters.code', 'characters.name', 'characters.color_accent']);
-        $userData              = $user->toArray();
-        $userData['rank_info'] = $user->getAgentRank();
-        $userData['unlocked_characters'] = $unlockedCharacters;
+        $userData = $this->buildEnrichedUserData($user);
 
         return $this->successResponse(['logged_in' => true, 'user' => $userData], 'Sesi agen aktif ditemukan.');
     }
@@ -601,13 +645,12 @@ class GameApiController extends Controller
 
             try {
                 DB::table('users')->where('id', $user->id)->update([
-                    'cyber_credits' => DB::raw("cyber_credits + {$creditsEarned}"),
+                    'cyber_credits' => DB::raw("COALESCE(cyber_credits, 0) + {$creditsEarned}"),
                     'updated_at'    => now(),
                 ]);
 
-                $updatedUser           = User::find($user->id);
-                $userData              = $updatedUser->makeVisible(['role'])->toArray();
-                $userData['rank_info'] = $updatedUser->getAgentRank();
+                $updatedUser = User::find($user->id);
+                $userData    = $this->buildEnrichedUserData($updatedUser, true);
 
                 return $this->successResponse([
                     'type'           => 'intel',
@@ -621,11 +664,13 @@ class GameApiController extends Controller
             }
         }
 
-        $chapter        = (int) $request->input('chapter', -1);
-        $accuracy       = (float) $request->input('accuracy_score', 100.0);
-        $xpEarned       = (int) $request->input('xp_earned', 100);
-        $creditsEarned  = (int) $request->input('credits_earned', 50);
-        $badgeName      = trim($request->input('badge_name', ''));
+        $chapter             = (int) $request->input('chapter', -1);
+        $accuracy            = (float) $request->input('accuracy_score', 100.0);
+        $xpEarned            = max(0, (int) $request->input('xp_earned', 100));
+        $creditsEarned       = max(0, (int) $request->input('credits_earned', 50));
+        $badgeName           = trim((string) $request->input('badge_name', ''));
+        $requestedUnlockLvl  = (int) $request->input('unlocked_level', $request->input('keycard_level', 0));
+        $isReconcile         = (bool) $request->input('reconcile', false);
 
         if ($chapter < 0 || $chapter > 5) {
             return $this->errorResponse('Nomor chapter misi tidak valid (0 s.d. 5).', 422);
@@ -640,24 +685,42 @@ class GameApiController extends Controller
         try {
             DB::beginTransaction();
 
-            MissionLog::create([
-                'user_id'        => $user->id,
-                'chapter'        => $chapter,
-                'badge_name'     => $badgeName,
-                'accuracy_score' => $accuracy,
-                'xp_earned'      => $xpEarned,
-                'credits_earned' => $creditsEarned,
-                'completed_at'   => now(),
-            ]);
+            $alreadyLogged = MissionLog::where('user_id', $user->id)
+                ->where('chapter', $chapter)
+                ->exists();
 
-            $newAvgAcc = (float) MissionLog::where('user_id', $user->id)->avg('accuracy_score');
+            if (!$alreadyLogged || !$isReconcile) {
+                // Cegah duplikasi kredit/XP jika hanya rekonsiliasi client
+                $awardXp      = $alreadyLogged ? 0 : $xpEarned;
+                $awardCredits = $alreadyLogged ? 0 : $creditsEarned;
 
-            $nextChapter = ($chapter === 5) ? 6 : ($chapter + 1);
+                if (!$alreadyLogged) {
+                    MissionLog::create([
+                        'user_id'        => $user->id,
+                        'chapter'        => $chapter,
+                        'badge_name'     => $badgeName,
+                        'accuracy_score' => $accuracy,
+                        'xp_earned'      => $awardXp,
+                        'credits_earned' => $awardCredits,
+                        'completed_at'   => now(),
+                    ]);
+                }
+
+                $newAvgAcc = (float) (MissionLog::where('user_id', $user->id)->avg('accuracy_score') ?? $accuracy);
+            } else {
+                $awardXp      = 0;
+                $awardCredits = 0;
+                $newAvgAcc    = (float) ($user->accuracy_avg ?? $accuracy);
+            }
+
+            $baseNextChapter = ($chapter >= 5) ? 6 : ($chapter + 1);
+            $safeSyncLevel   = max(0, min(6, $requestedUnlockLvl));
+            $nextChapter     = max((int) ($user->current_chapter ?? 0), $baseNextChapter, $safeSyncLevel);
 
             DB::table('users')->where('id', $user->id)->update([
-                'sleuth_xp'       => DB::raw("sleuth_xp + {$xpEarned}"),
-                'cyber_credits'   => DB::raw("cyber_credits + {$creditsEarned}"),
-                'current_chapter' => DB::raw("GREATEST(current_chapter, {$nextChapter})"),
+                'sleuth_xp'       => DB::raw("COALESCE(sleuth_xp, 0) + {$awardXp}"),
+                'cyber_credits'   => DB::raw("COALESCE(cyber_credits, 0) + {$awardCredits}"),
+                'current_chapter' => DB::raw("GREATEST(COALESCE(current_chapter, 0), {$nextChapter})"),
                 'accuracy_avg'    => $newAvgAcc,
                 'updated_at'      => now(),
             ]);
@@ -665,9 +728,8 @@ class GameApiController extends Controller
             DB::commit();
 
             $updatedUser = User::find($user->id);
-            $updatedUser->append = [];
-            $userData              = $updatedUser->makeVisible(['role'])->toArray();
-            $userData['rank_info'] = $updatedUser->getAgentRank();
+            $userData    = $this->buildEnrichedUserData($updatedUser, true);
+            $finalLevel  = (int) $userData['unlocked_level'];
 
             $badges = MissionLog::where('user_id', $user->id)
                 ->select('chapter', 'badge_name', 'accuracy_score', 'completed_at')
@@ -677,9 +739,12 @@ class GameApiController extends Controller
             return $this->successResponse([
                 'chapter_completed' => $chapter,
                 'badge_awarded'     => $badgeName,
-                'next_chapter'      => $nextChapter,
-                'xp_earned'         => $xpEarned,
-                'credits_earned'    => $creditsEarned,
+                'next_chapter'      => $finalLevel,
+                'unlocked_level'    => $finalLevel,
+                'keycard_level'     => $finalLevel,
+                'completed_missions'=> $userData['completed_missions'],
+                'xp_earned'         => $awardXp,
+                'credits_earned'    => $awardCredits,
                 'accuracy_score'    => $accuracy,
                 'user'              => $userData,
                 'collected_badges'  => $badges,
@@ -705,8 +770,7 @@ class GameApiController extends Controller
             return $this->errorResponse('Sesi tidak valid.', 401);
         }
 
-        $userData              = $user->toArray();
-        $userData['rank_info'] = $user->getAgentRank();
+        $userData = $this->buildEnrichedUserData($user);
 
         return $this->successResponse(['user' => $userData], 'State game berhasil dimuat.');
     }

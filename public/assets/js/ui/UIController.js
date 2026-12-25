@@ -410,7 +410,7 @@ class UIController {
             }
             const data = await res.json();
             if (data.success && data.data && data.data.logged_in && data.data.user) {
-                this.currentUser = data.data.user;
+                this.currentUser = this.normalizeAndMergeUserProgress(data.data.user);
                 this.updateProfileCard(this.currentUser);
                 this.switchScreen('screen-title');
             } else {
@@ -553,6 +553,7 @@ class UIController {
 
                 setTimeout(() => {
                     try {
+                        this.currentUser = this.normalizeAndMergeUserProgress(this.currentUser);
                         this.updateProfileCard(this.currentUser);
                         this.switchScreen('screen-title');
                         restoreSubmitButton('AUTHENTICATE');
@@ -618,6 +619,44 @@ class UIController {
         }
     }
 
+    normalizeAndMergeUserProgress(user) {
+        if (!user || typeof user !== 'object') return user;
+        const normalized = { ...user };
+        const baseLvl = Math.max(
+            Number(user.unlocked_level ?? 0) || 0,
+            Number(user.keycard_level ?? 0) || 0,
+            Number(user.current_chapter ?? 0) || 0
+        );
+        normalized.current_chapter = baseLvl;
+        normalized.unlocked_level = baseLvl;
+        normalized.keycard_level = baseLvl;
+
+        try {
+            if (typeof localStorage !== 'undefined') {
+                const uid = user.id ?? 'guest';
+                const nisn = user.nisn ? String(user.nisn).replace(/[^a-zA-Z0-9_-]/g, '') : 'anon';
+                const key = `cyber_sleuth_progress_v2_u_${uid}_n_${nisn}`;
+                const raw = localStorage.getItem(key);
+                if (raw) {
+                    const local = JSON.parse(raw);
+                    const localLvl = Math.max(
+                        Number(local?.unlockedLevel ?? 0) || 0,
+                        Number(local?.keycardLevel ?? 0) || 0
+                    );
+                    const mergedLvl = Math.max(baseLvl, localLvl);
+                    normalized.current_chapter = mergedLvl;
+                    normalized.unlocked_level = mergedLvl;
+                    normalized.keycard_level = mergedLvl;
+                    if (local?.credits !== undefined) {
+                        normalized.cyber_credits = Math.max(Number(user.cyber_credits ?? 0) || 0, Number(local.credits ?? 0) || 0);
+                    }
+                }
+            }
+        } catch (e) {}
+
+        return normalized;
+    }
+
     /**
      * Memperbarui informasi Profil Agen di pojok kiri atas Title Screen
      */
@@ -640,7 +679,11 @@ class UIController {
         const selectedChar = (typeof user.selected_character === 'string' && user.selected_character.trim())
             ? user.selected_character.trim()
             : 'AG-01';
-        const ch = parseInt(user.current_chapter ?? 0, 10) || 0;
+        const ch = Math.max(
+            Number(user.unlocked_level ?? 0) || 0,
+            Number(user.keycard_level ?? 0) || 0,
+            Number(user.current_chapter ?? 0) || 0
+        );
 
         if (nameEl) nameEl.textContent = displayName;
         if (nisnEl) nisnEl.textContent = `NISN: ${displayNisn}`;
@@ -1054,7 +1097,7 @@ class UIController {
             if (res.ok) {
                 const data = await res.json();
                 if (data.success && data.data && data.data.user) {
-                    this.currentUser = data.data.user;
+                    this.currentUser = this.normalizeAndMergeUserProgress(data.data.user);
                     this.updateProfileCard(this.currentUser);
                 }
             }

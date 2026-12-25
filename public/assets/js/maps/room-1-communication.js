@@ -133,9 +133,9 @@
             dialogues: [
                 'Halo Agen! Kita mendeteksi puluhan email mencurigakan yang masuk ke server.',
                 'Pelaku menggunakan taktik rekayasa sosial (phishing) seperti hadiah diamond game palsu dan link beasiswa palsu.',
-                'Bantu saya menyortir kotak masuk di Meja Inbox sebelah kanan. Temukan file log asli untuk mendapatkan Keycard Level 1!'
+                'Bantu saya menyortir kotak masuk di Meja Inbox sebelah kanan. Temukan file log asli untuk mendapatkan Keycard Level 2!'
             ],
-            postDialogue: 'Kerja bagus! File log server berhasil diamankan dan Keycard Level 1 telah aktif.'
+            postDialogue: 'Kerja bagus! File log server berhasil diamankan dan Keycard Level 2 telah aktif.'
         }
     ];
 

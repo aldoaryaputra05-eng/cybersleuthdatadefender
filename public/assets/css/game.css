@@ -406,7 +406,7 @@ html, body {
 
     .cyber-modal-box button,
     #rpg-dialog-box button {
-        max-height: 44px;
+        min-height: 40px;
     }
 
     #rpg-dialog-box {

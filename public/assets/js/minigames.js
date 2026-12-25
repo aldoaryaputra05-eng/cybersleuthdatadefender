@@ -49,6 +49,7 @@ class MiniGameEngine {
         this.activeChapter = parseInt(chapter, 10);
         this.mistakesCount = 0;
         this.currentAccuracy = 100;
+        this.isProcessing = false;
 
         const overlay = document.getElementById('modal-minigame-overlay');
         const titleEl = document.getElementById('minigame-title');
@@ -108,6 +109,7 @@ class MiniGameEngine {
             overlay.classList.remove('flex');
         }
         this.activeChapter = null;
+        this.isProcessing = false;
     }
 
     // =========================================================================
@@ -440,6 +442,7 @@ class MiniGameEngine {
         });
 
         document.getElementById('btn-extract-cipher').addEventListener('click', () => {
+            if (this.isProcessing) return;
             if (this.ch2Shift === 3) {
                 window.soundEngine.playSuccess();
                 this.hideAIAssistant();
@@ -501,8 +504,8 @@ class MiniGameEngine {
                 </div>
 
                 <!-- Struktur Tabel Database Kosong -->
-                <div class="rounded-xl border border-sky-500/40 overflow-hidden shadow-lg bg-slate-900">
-                    <table class="w-full text-xs font-code text-left border-collapse">
+                <div class="rounded-xl border border-sky-500/40 overflow-x-auto shadow-lg bg-slate-900">
+                    <table class="w-full min-w-[460px] text-xs font-code text-left border-collapse">
                         <thead>
                             <tr class="bg-sky-950/80 text-sky-300 border-b border-sky-500/30 font-cyber">
                                 <th class="p-2.5 text-center">WAKTU (Timestamp)</th>
@@ -529,8 +532,8 @@ class MiniGameEngine {
                 </div>
 
                 <!-- Tombol Simpan ke Database -->
-                <button id="btn-save-database" class="w-full py-3 px-4 rounded-xl cyber-btn cyber-btn-primary font-cyber font-bold text-sm flex items-center justify-center shadow-lg shadow-sky-600/30">
-                    <i class="fas fa-database mr-2"></i> SIMPAN STRUKTUR KE DATABASE & BUKA KEYCARD LV. 3
+                <button id="btn-save-database" class="w-full py-3 px-4 rounded-xl cyber-btn cyber-btn-primary font-cyber font-bold text-xs sm:text-sm flex items-center justify-center shadow-lg shadow-sky-600/30 text-center">
+                    <i class="fas fa-database mr-2 flex-shrink-0"></i> <span>SIMPAN STRUKTUR KE DATABASE &amp; BUKA KEYCARD LV. 4</span>
                 </button>
             </div>
         `;
@@ -577,6 +580,7 @@ class MiniGameEngine {
         });
 
         document.getElementById('btn-save-database').addEventListener('click', () => {
+            if (this.isProcessing) return;
             // Cek apakah seluruh 8 slot sudah terisi
             const isAllFilled = Object.values(this.ch3Slots).every(val => val !== null);
             if (isAllFilled) {
@@ -825,64 +829,118 @@ class MiniGameEngine {
     }
 
     // =========================================================================
-    // FINALISASI CHAPTER & SINKRONISASI DATABASE
+    // FINALISASI CHAPTER & SINKRONISASI DATABASE (SINGLE SOURCE OF TRUTH)
     // =========================================================================
     async finishChapter(chapter, badgeName, accuracy, xp, credits, isEpilogue = false) {
-        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
-        try {
-            const res = await fetch('/api/save-progress', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken
-                },
-                body: JSON.stringify({
-                    chapter: chapter,
-                    badge_name: badgeName,
-                    accuracy_score: accuracy,
-                    xp_earned: xp,
-                    credits_earned: credits
-                })
-            });
-            const data = await res.json();
+        if (this.isProcessing) return;
+        this.isProcessing = true;
 
-            if (data.success) {
-                // Perbarui Keycard, clearanceLevel, pintu, & HUD lewat WorldEngine
-                if (window.worldEngine && typeof window.worldEngine.completeRoomMission === 'function') {
-                    await window.worldEngine.completeRoomMission(chapter, {
-                        save: false,
-                        silentToast: isEpilogue,
-                        user: data.data?.user
-                    });
-                } else if (window.worldEngine) {
-                    window.worldEngine.currentChapter = data.data.next_chapter;
-                    window.worldEngine.updateDoorStates();
-                    window.worldEngine.updateHUD();
+        const completedLevel = Number(chapter);
+        const safeAccuracy = Number(accuracy ?? 100) || 100;
+        const safeXp = Number(xp ?? 100) || 100;
+        const safeCredits = Number(credits ?? 50) || 50;
+        const targetUnlocked = completedLevel >= 5 ? 6 : (completedLevel + 1);
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+        // 1. Buka level berikutnya & pintu SEKETIKA pada frame yang sama agar tidak tergantung latensi API
+        if (window.worldEngine && typeof window.worldEngine.unlockNextLevel === 'function') {
+            await window.worldEngine.unlockNextLevel(completedLevel, {
+                save: false,
+                silentToast: isEpilogue,
+                chapter: completedLevel,
+                badgeName: badgeName,
+                accuracy: safeAccuracy,
+                xp: safeXp,
+                credits: safeCredits
+            });
+        } else if (window.worldEngine) {
+            window.worldEngine.currentChapter = Math.max(Number(window.worldEngine.currentChapter || 0), targetUnlocked);
+            if (window.worldEngine.player) {
+                window.worldEngine.player.clearanceLevel = window.worldEngine.currentChapter;
+            }
+            window.worldEngine.updateDoorStates();
+            window.worldEngine.updateHUD();
+        }
+
+        // 2. Sinkronkan progres ke backend (/api/save-progress) dengan retry otomatis
+        let apiData = null;
+        let lastError = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const res = await fetch('/api/save-progress', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken
+                    },
+                    body: JSON.stringify({
+                        chapter: completedLevel,
+                        unlocked_level: targetUnlocked,
+                        keycard_level: targetUnlocked,
+                        badge_name: badgeName,
+                        accuracy_score: safeAccuracy,
+                        xp_earned: safeXp,
+                        credits_earned: safeCredits
+                    })
+                });
+                const parsed = await res.json();
+                if (res.ok && parsed && parsed.success) {
+                    apiData = parsed;
+                    break;
+                }
+                lastError = new Error(parsed?.message || `HTTP ${res.status}`);
+            } catch (e) {
+                lastError = e;
+            }
+        }
+
+        try {
+            if (apiData && apiData.success) {
+                if (window.worldEngine) {
+                    window.worldEngine.pendingSyncChapters = (window.worldEngine.pendingSyncChapters || []).filter(c => c !== completedLevel);
+                    if (apiData.data?.user && typeof window.worldEngine.reconcileProgressState === 'function') {
+                        window.worldEngine.reconcileProgressState(apiData.data.user);
+                        window.worldEngine.updateDoorStates();
+                        window.worldEngine.updateHUD();
+                    }
                 }
 
-                if (window.uiController && data.data.user) {
-                    window.uiController.currentUser = data.data.user;
-                    window.uiController.updateProfileCard(data.data.user);
+                if (window.uiController && apiData.data?.user) {
+                    window.uiController.currentUser = apiData.data.user;
+                    window.uiController.updateProfileCard(apiData.data.user);
                     if (window.uiController.updateCreditsHUD) {
-                        window.uiController.updateCreditsHUD(data.data.user.cyber_credits);
+                        window.uiController.updateCreditsHUD(apiData.data.user.cyber_credits);
                     }
                 }
 
                 if (isEpilogue) {
-                    // Masuk ke Layar Epilogue Report Card (SC-05B)
-                    this.renderEpilogueReportCard(data.data.user, data.data.collected_badges);
+                    this.renderEpilogueReportCard(apiData.data?.user || window.uiController?.currentUser, apiData.data?.collected_badges || []);
                 } else {
                     this.closeOverlay();
                 }
             } else {
-                console.warn('[MiniGames] Gagal menyimpan hasil misi:', data.message);
-                this.closeOverlay();
+                console.error('[MiniGames] Gagal sinkronisasi progres ke server (pintu tetap dibuka secara lokal & antre sinkronisasi ulang):', lastError);
+                if (window.worldEngine) {
+                    const pending = new Set(window.worldEngine.pendingSyncChapters || []);
+                    pending.add(completedLevel);
+                    window.worldEngine.pendingSyncChapters = [...pending];
+                    if (typeof window.worldEngine.saveLocalProgress === 'function') {
+                        window.worldEngine.saveLocalProgress();
+                    }
+                    if (typeof window.worldEngine.showMissionBanner === 'function' && !isEpilogue) {
+                        window.worldEngine.showMissionBanner('Pintu terbuka! Sinkronisasi server tertunda dan akan dilanjutkan otomatis.');
+                    }
+                }
+                if (isEpilogue) {
+                    this.renderEpilogueReportCard(window.uiController?.currentUser || {}, []);
+                } else {
+                    this.closeOverlay();
+                }
             }
-        } catch (e) {
-            console.error('Gagal menyimpan hasil misi:', e);
-            this.closeOverlay();
+        } finally {
+            this.isProcessing = false;
         }
     }
 

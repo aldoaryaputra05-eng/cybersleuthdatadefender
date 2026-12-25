@@ -68,8 +68,14 @@ class WorldEngine {
             interact: false
         };
 
-        // Progres Game Pemain
+        // Progres Game Pemain (Single Source of Truth)
         this.currentChapter = 0; // 0: Prologue, 1: Ch 1, 2: Ch 2, 3: Ch 3, 4: Ch 4, 5: Ch 5
+        this.unlockedLevel = 0;
+        this.keycardLevel = 0;
+        this.completedMissions = [];
+        this.roomClearances = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+        this.pendingSyncChapters = [];
+        this.userIdentity = { id: null, nisn: '' };
         this.collectedIntel = [];
         this.systemClearance = 100; // 0 - 100%
         this.credits = 0;
@@ -134,17 +140,21 @@ class WorldEngine {
      * Memulai Engine Permainan saat tombol "MULAI MISI" diklik
      */
     start(userData) {
-        if (userData) {
-            this.currentChapter = parseInt(userData.current_chapter, 10) || 0;
-            this.player.clearanceLevel = this.currentChapter;
+        if (userData && typeof userData === 'object') {
+            this.userIdentity = {
+                id: userData.id ?? null,
+                nisn: userData.nisn ? String(userData.nisn) : ''
+            };
             const charCode = userData.selected_character || userData.character_id || userData.avatar_code || 'AG-01';
             this.setPlayerCharacter(charCode);
-            this.player.name = userData.nama_lengkap || 'Agen Rekrutan';
+            this.player.name = userData.nama_lengkap || userData.name || 'Agen Rekrutan';
             this.collectedIntel = Array.isArray(userData.collected_intel) ? [...userData.collected_intel] : [];
-            this.credits = parseInt(userData.cyber_credits, 10) || 0;
+            this.credits = Math.max(Number(userData.cyber_credits ?? 0) || 0, Number(this.credits ?? 0) || 0);
             this.score = this.credits;
+            this.reconcileProgressState(userData);
         } else {
             this.setPlayerCharacter(this.player.characterCode || 'AG-01');
+            this.reconcileProgressState(null);
         }
 
         // Sinkronkan status collected orb intel terhadap daftar yang sudah diambil
@@ -167,7 +177,7 @@ class WorldEngine {
         this.lastTime = performance.now();
         requestAnimationFrame((time) => this.gameLoop(time));
 
-        // Update status pintu sesuai chapter yang telah diselesaikan
+        // Update status pintu sesuai level unlock hasil rekonsiliasi
         this.updateDoorStates();
 
         // Update HUD
@@ -398,9 +408,9 @@ class WorldEngine {
                 dialogues: [
                     'Halo Agen! Kita mendeteksi puluhan email mencurigakan yang masuk ke server.',
                     'Pelaku menggunakan taktik rekayasa sosial (phishing) seperti hadiah diamond game palsu dan link beasiswa palsu.',
-                    'Bantu saya menyortir kotak masuk di Meja Inbox. Temukan 1 file log asli untuk mendapatkan Keycard Level 1!'
+                    'Bantu saya menyortir kotak masuk di Meja Inbox. Temukan 1 file log asli untuk mendapatkan Keycard Level 2!'
                 ],
-                postDialogue: 'Kerja bagus! File log server berhasil diamankan dan Keycard Level 1 telah aktif.'
+                postDialogue: 'Kerja bagus! File log server berhasil diamankan dan Keycard Level 2 telah aktif.'
             }
         ];
         const npcRoom2 = (window.GameMaps?.room2?.npcs) ? [...window.GameMaps.room2.npcs] : [
@@ -432,7 +442,7 @@ class WorldEngine {
                     'Data transaksi digital tidak bisa diproses jika potongan teks bercampur aduk.',
                     'Gunakan Terminal Scraper untuk memindahkan potongan data ke kolom database yang tepat (Waktu, Pengirim, Nominal, Tujuan)!'
                 ],
-                postDialogue: 'Tabel database tersusun rapi dengan tipe data yang valid. Keycard Level 3 telah diberikan!'
+                postDialogue: 'Tabel database tersusun rapi dengan tipe data yang valid. Keycard Level 4 telah diberikan!'
             }
         ];
         const npcRoom4 = (window.GameMaps?.room4?.npcs) ? [...window.GameMaps.room4.npcs] : [
@@ -1440,10 +1450,222 @@ class WorldEngine {
     }
 
 
+    getEffectiveClearanceLevel() {
+        return Math.max(
+            Number(this.unlockedLevel ?? 0) || 0,
+            Number(this.keycardLevel ?? 0) || 0,
+            Number(this.player?.clearanceLevel ?? 0) || 0,
+            Number(this.currentChapter ?? 0) || 0
+        );
+    }
+
+    getProgressStorageKey(userData = null) {
+        const uid = userData?.id ?? this.userIdentity?.id ?? '';
+        const nisn = userData?.nisn ?? this.userIdentity?.nisn ?? '';
+        const safeUid = uid !== '' && uid !== null && uid !== undefined ? String(uid) : 'guest';
+        const safeNisn = nisn ? String(nisn).replace(/[^a-zA-Z0-9_-]/g, '') : 'anon';
+        return `cyber_sleuth_progress_v2_u_${safeUid}_n_${safeNisn}`;
+    }
+
+    loadLocalProgress(userData = null) {
+        if (typeof localStorage === 'undefined') return null;
+        try {
+            const key = this.getProgressStorageKey(userData);
+            const raw = localStorage.getItem(key);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            return (parsed && typeof parsed === 'object') ? parsed : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    saveLocalProgress(userData = null) {
+        if (typeof localStorage === 'undefined') return;
+        try {
+            const key = this.getProgressStorageKey(userData);
+            const effectiveLevel = this.getEffectiveClearanceLevel();
+            const payload = {
+                userId: userData?.id ?? this.userIdentity?.id ?? null,
+                nisn: userData?.nisn ?? this.userIdentity?.nisn ?? '',
+                unlockedLevel: effectiveLevel,
+                keycardLevel: effectiveLevel,
+                completedMissions: [...new Set((this.completedMissions || []).map(n => Number(n)).filter(n => Number.isFinite(n) && n >= 0 && n <= 5))].sort((a, b) => a - b),
+                roomClearances: { ...(this.roomClearances || {}) },
+                pendingSyncChapters: [...new Set((this.pendingSyncChapters || []).map(n => Number(n)).filter(n => Number.isFinite(n) && n >= 0 && n <= 5))],
+                credits: Math.max(0, Number(this.credits ?? 0) || 0),
+                updatedAt: Date.now()
+            };
+            localStorage.setItem(key, JSON.stringify(payload));
+        } catch (e) {
+            // Abaikan error kuota/private browsing
+        }
+    }
+
+    buildKeycardsArray(level) {
+        const lvl = Math.max(0, Number(level) || 0);
+        const cardNames = {
+            1: 'Keycard Lv.1',
+            2: 'Keycard Lv.2',
+            3: 'Keycard Lv.3',
+            4: 'Keycard Lv.4',
+            5: 'Master Clearance'
+        };
+        const cards = [];
+        for (let i = 1; i <= Math.min(lvl, 5); i++) {
+            if (cardNames[i]) cards.push(cardNames[i]);
+        }
+        return cards;
+    }
+
+    reconcileProgressState(userData = null) {
+        const local = this.loadLocalProgress(userData);
+
+        const dbLevel = Math.max(
+            Number(userData?.unlocked_level ?? 0) || 0,
+            Number(userData?.keycard_level ?? 0) || 0,
+            Number(userData?.current_chapter ?? 0) || 0
+        );
+        const localLevel = Math.max(
+            Number(local?.unlockedLevel ?? 0) || 0,
+            Number(local?.keycardLevel ?? 0) || 0
+        );
+
+        const mergedCompleted = new Set();
+        const addCompletedList = (arr) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach(item => {
+                const n = Number(item);
+                if (Number.isFinite(n) && n >= 0 && n <= 5) {
+                    mergedCompleted.add(n);
+                }
+            });
+        };
+        addCompletedList(this.completedMissions);
+        addCompletedList(userData?.completed_missions);
+        addCompletedList(local?.completedMissions);
+
+        const mergedClearances = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, ...(this.roomClearances || {}) };
+        if (local?.roomClearances && typeof local.roomClearances === 'object') {
+            for (let r = 0; r <= 5; r++) {
+                const val = Number(local.roomClearances[r] ?? local.roomClearances[String(r)] ?? 0) || 0;
+                mergedClearances[r] = Math.max(Number(mergedClearances[r] || 0), val);
+            }
+        }
+        if (userData?.room_clearances && typeof userData.room_clearances === 'object') {
+            for (let r = 0; r <= 5; r++) {
+                const val = Number(userData.room_clearances[r] ?? userData.room_clearances[String(r)] ?? 0) || 0;
+                mergedClearances[r] = Math.max(Number(mergedClearances[r] || 0), val);
+            }
+        }
+
+        // Rekonsiliasi: jika clearance ruangan >= 100% tercatat selesai, pastikan misi dianggap selesai
+        for (let r = 0; r <= 5; r++) {
+            if (Number(mergedClearances[r] || 0) >= 100) {
+                mergedCompleted.add(r);
+            }
+        }
+
+        // Sinkronkan misi sebelumnya berdasarkan dbLevel/localLevel
+        const knownMaxLevel = Math.max(dbLevel, localLevel);
+        for (let r = 0; r < Math.min(knownMaxLevel, 6); r++) {
+            mergedCompleted.add(r);
+            mergedClearances[r] = Math.max(Number(mergedClearances[r] || 0), 100);
+        }
+
+        let levelFromCompleted = 0;
+        if (mergedCompleted.size > 0) {
+            const maxDone = Math.max(...mergedCompleted);
+            levelFromCompleted = (maxDone >= 5) ? 6 : (maxDone + 1);
+        }
+
+        const reconciledLevel = Math.max(
+            dbLevel,
+            localLevel,
+            levelFromCompleted,
+            this.getEffectiveClearanceLevel()
+        );
+
+        this.completedMissions = [...mergedCompleted].sort((a, b) => a - b);
+        this.roomClearances = mergedClearances;
+        this.unlockedLevel = reconciledLevel;
+        this.keycardLevel = reconciledLevel;
+        this.currentChapter = reconciledLevel;
+        this.player.clearanceLevel = reconciledLevel;
+        this.keycards = this.buildKeycardsArray(reconciledLevel);
+
+        if (local?.credits !== undefined) {
+            this.credits = Math.max(Number(this.credits ?? 0) || 0, Number(local.credits ?? 0) || 0);
+            this.score = this.credits;
+        }
+
+        const pending = new Set(Array.isArray(local?.pendingSyncChapters) ? local.pendingSyncChapters.map(Number) : []);
+        this.completedMissions.forEach(ch => {
+            if (ch >= dbLevel) {
+                pending.add(ch);
+            }
+        });
+        this.pendingSyncChapters = [...pending].filter(n => Number.isFinite(n) && n >= 0 && n <= 5).sort((a, b) => a - b);
+
+        this.saveLocalProgress(userData);
+
+        if (this.pendingSyncChapters.length > 0 && (this.userIdentity?.id || userData?.id)) {
+            this.flushPendingProgressSync();
+        }
+
+        return reconciledLevel;
+    }
+
+    async flushPendingProgressSync() {
+        if (this._isFlushingSync || !this.pendingSyncChapters || this.pendingSyncChapters.length === 0) return;
+        this._isFlushingSync = true;
+        try {
+            const chaptersToSync = [...this.pendingSyncChapters];
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            for (const ch of chaptersToSync) {
+                try {
+                    const res = await fetch('/api/save-progress', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken
+                        },
+                        body: JSON.stringify({
+                            chapter: ch,
+                            unlocked_level: this.getEffectiveClearanceLevel(),
+                            keycard_level: this.getEffectiveClearanceLevel(),
+                            accuracy_score: Number(this.roomClearances?.[ch] || 100),
+                            xp_earned: 0,
+                            credits_earned: 0,
+                            reconcile: true
+                        })
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data.success) {
+                            this.pendingSyncChapters = this.pendingSyncChapters.filter(item => item !== ch);
+                            if (data.data?.user && window.uiController) {
+                                window.uiController.currentUser = data.data.user;
+                                window.uiController.updateProfileCard(data.data.user);
+                            }
+                        }
+                    }
+                } catch (syncErr) {
+                    console.warn('[WorldEngine] Gagal sinkronisasi ulang chapter', ch, syncErr);
+                }
+            }
+            this.saveLocalProgress();
+        } finally {
+            this._isFlushingSync = false;
+        }
+    }
+
     updateDoorStates() {
-        const clearance = Math.max(this.player?.clearanceLevel || 0, this.currentChapter || 0);
+        const clearance = this.getEffectiveClearanceLevel();
         this.doors.forEach(d => {
-            const req = (d.requiredLevel !== undefined) ? d.requiredLevel : d.requiredChapter;
+            const req = Number((d.requiredLevel !== undefined) ? d.requiredLevel : d.requiredChapter) || 0;
             d.isLocked = (clearance < req);
         });
         this.rebuildObstacles();
@@ -1456,10 +1678,20 @@ class WorldEngine {
      * @returns {boolean} true bila ada pintu yang berhasil dibuka
      */
     unlockDoorFromRoom(roomIndex) {
-        const door = this.doors.find(d => d.fromRoom === roomIndex);
+        const idx = Number(roomIndex);
+        const door = this.doors.find(d => Number(d.fromRoom) === idx);
         if (!door) return false;
+        const req = Number((door.requiredLevel !== undefined) ? door.requiredLevel : door.requiredChapter) || (idx + 1);
+        const raisedLevel = Math.max(this.getEffectiveClearanceLevel(), req);
+        this.unlockedLevel = raisedLevel;
+        this.keycardLevel = raisedLevel;
+        this.currentChapter = raisedLevel;
+        this.player.clearanceLevel = raisedLevel;
         door.isLocked = false;
-        this.rebuildObstacles();
+        this.updateDoorStates();
+        if (typeof this.detectNearbyInteractables === 'function') {
+            this.detectNearbyInteractables();
+        }
         this.updateHUD();
         return true;
     }
@@ -1918,8 +2150,8 @@ class WorldEngine {
      * Interaksi Akses Terminal Misi (Tahap 4 Overlay Mini-Game)
      */
     accessTerminal(term) {
-        const roomChapter = term.chapter;
-        const clearance = Math.max(this.player?.clearanceLevel || 0, this.currentChapter || 0);
+        const roomChapter = Number(term.chapter);
+        const clearance = this.getEffectiveClearanceLevel();
 
         // Misi Prologue (Chapter 0) ditangani modul minigames/mission-0-prologue.js
         if (roomChapter === 0) {
@@ -1934,7 +2166,7 @@ class WorldEngine {
 
         if (clearance < roomChapter) {
             window.soundEngine.playBuzzer();
-            alert(`Akses Ditolak: Anda harus menyelesaikan Chapter ${clearance} terlebih dahulu.`);
+            alert(`Akses Ditolak: Anda harus menyelesaikan Chapter ${clearance} (Keycard Lv.${roomChapter} diperlukan) terlebih dahulu.`);
             return;
         }
 
@@ -2046,20 +2278,36 @@ class WorldEngine {
     }
 
     /**
-     * Penyelesaian misi ruangan terpusat: menaikkan clearanceLevel, memberi Keycard,
-     * membuka pintu stage berikutnya, memperbarui HUD, & menyimpan ke /api/save-progress.
+     * Single Source of Truth untuk unlock level berikutnya (Level 0 -> 1 -> 2 -> 3 -> 4 -> 5).
+     * Memastikan progres tidak pernah mundur (Math.max), pintu & collider langsung terbuka
+     * pada frame yang sama, status tersimpan di localStorage per-akun, dan disinkronkan ke API.
      */
-    async completeRoomMission(roomId, options = {}) {
-        const chapter = (options.chapter !== undefined) ? options.chapter : roomId;
-        const nextLevel = Math.max(
-            this.player?.clearanceLevel || 0,
-            this.currentChapter || 0,
-            roomId + 1
+    async unlockNextLevel(completedLevel, options = {}) {
+        const lvl = Number(completedLevel);
+        const safeCompletedLevel = Number.isFinite(lvl) ? Math.max(0, Math.min(5, lvl)) : 0;
+        const chapter = (options.chapter !== undefined) ? Number(options.chapter) : safeCompletedLevel;
+        const targetUnlocked = (safeCompletedLevel >= 5) ? 6 : (safeCompletedLevel + 1);
+        const serverUserLevel = options.user
+            ? Math.max(Number(options.user.unlocked_level ?? 0) || 0, Number(options.user.keycard_level ?? 0) || 0, Number(options.user.current_chapter ?? 0) || 0)
+            : 0;
+        const nextLevel = Math.max(this.getEffectiveClearanceLevel(), targetUnlocked, serverUserLevel);
+
+        // 1. Tandai misi Level N selesai & naikkan clearance/keycard secara konsisten
+        const missionSet = new Set((this.completedMissions || []).map(n => Number(n)).filter(n => Number.isFinite(n) && n >= 0));
+        missionSet.add(safeCompletedLevel);
+        this.completedMissions = [...missionSet].sort((a, b) => a - b);
+
+        this.roomClearances = this.roomClearances || {};
+        this.roomClearances[safeCompletedLevel] = Math.max(
+            Number(this.roomClearances[safeCompletedLevel] || 0),
+            Number(options.accuracy ?? 100) || 100,
+            100
         );
 
-        // 1. Naikkan clearanceLevel & currentChapter
+        this.unlockedLevel = nextLevel;
+        this.keycardLevel = nextLevel;
+        this.currentChapter = nextLevel;
         this.player.clearanceLevel = nextLevel;
-        this.currentChapter = Math.max(this.currentChapter || 0, nextLevel);
         this.systemClearance = 100;
 
         // 2. Berikan Keycard sesuai level berikutnya
@@ -2068,47 +2316,85 @@ class WorldEngine {
             2: { name: 'Keycard Lv.2', icon: '/images/ui/04_keycard_lv2.png' },
             3: { name: 'Keycard Lv.3', icon: '/images/ui/05_keycard_lv3.png' },
             4: { name: 'Keycard Lv.4', icon: '/images/ui/05_keycard_lv3.png' },
-            5: { name: 'Master Clearance', icon: '/images/ui/05_keycard_lv3.png' }
+            5: { name: 'Master Clearance', icon: '/images/ui/05_keycard_lv3.png' },
+            6: { name: 'Master Clearance', icon: '/images/ui/05_keycard_lv3.png' }
         };
         const grantedCard = keycardMap[nextLevel] || { name: `Keycard Lv.${nextLevel}`, icon: '/images/ui/05_keycard_lv3.png' };
-        if (!this.keycards.includes(grantedCard.name)) {
-            this.keycards.push(grantedCard.name);
-        }
+        this.keycards = this.buildKeycardsArray(nextLevel);
 
-        // 3. Sinkronkan data user jika sudah dikirim oleh pemanggil (mis. minigames.js)
+        // 3. Sinkronkan data user bila sudah dikirim oleh pemanggil (mis. minigames.js)
         if (options.user) {
-            this.credits = parseInt(options.user.cyber_credits, 10) || this.credits;
+            this.credits = Math.max(Number(this.credits ?? 0) || 0, Number(options.user.cyber_credits ?? 0) || 0);
             this.score = this.credits;
         } else {
             this.credits = (parseInt(this.credits, 10) || 0) + (parseInt(options.credits, 10) || 0);
             this.score = this.credits;
         }
 
-        // 4. Buka pintu stage berikutnya & hapus collider pintu
+        // 4. Buka pintu stage berikutnya, hapus collider pintu, & segarkan interaksi seketika
         this.updateDoorStates();
-        this.unlockDoorFromRoom(roomId);
-
-        // 5. Audio sukses + unlock
-        if (window.soundEngine) {
-            if (typeof window.soundEngine.playUnlock === 'function') window.soundEngine.playUnlock();
-            if (typeof window.soundEngine.playSuccess === 'function') window.soundEngine.playSuccess();
+        this.unlockDoorFromRoom(safeCompletedLevel);
+        if (typeof this.detectNearbyInteractables === 'function') {
+            this.detectNearbyInteractables();
         }
 
-        // 6. Perbarui HUD (Keycard icon, padlock hijau, Level X, dan credits)
+        // 5. Simpan progres ke cache localStorage terikat akun segera
+        this.saveLocalProgress(options.user || null);
+
+        // 6. Audio sukses + unlock
+        if (window.soundEngine) {
+            try {
+                if (typeof window.soundEngine.playUnlock === 'function') window.soundEngine.playUnlock();
+                if (typeof window.soundEngine.playSuccess === 'function') window.soundEngine.playSuccess();
+            } catch (audioErr) {}
+        }
+
+        // 7. Perbarui HUD & render ulang di frame yang sama
         this.updateHUD();
         if (window.uiController && typeof window.uiController.updateCreditsHUD === 'function') {
             window.uiController.updateCreditsHUD(this.credits);
         }
+        if (this.ctx && typeof this.render === 'function') {
+            try {
+                this.render();
+            } catch (renderErr) {}
+        }
 
-        // 7. Tampilkan notifikasi banner yang jelas
+        // 8. Tampilkan notifikasi banner yang jelas
         if (!options.silentToast) {
-            const stageText = (roomId === 0) ? 'Ruang Komunikasi' : 'Stage Berikutnya';
+            const stageNames = {
+                0: 'Ruang Komunikasi',
+                1: 'Ruang Server & Kripto',
+                2: 'Ruang Arsip & Database',
+                3: 'Ruang Analitik Keuangan',
+                4: 'Ruang Komando Utama',
+                5: 'Epilogue Cyber HQ'
+            };
+            const stageText = stageNames[safeCompletedLevel] || 'Stage Berikutnya';
             this.showMissionBanner(`MISI SELESAI! ${grantedCard.name} Diperoleh — Akses ke ${stageText} Terbuka`);
         }
 
-        // 8. Simpan ke /api/save-progress jika belum disimpan oleh pemanggil
+        // 9. Simpan ke /api/save-progress jika belum disimpan oleh pemanggil
         if (options.save !== false) {
-            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            return this.syncProgressToServer(chapter, nextLevel, options);
+        }
+        return { success: true, unlocked_level: nextLevel };
+    }
+
+    async syncProgressToServer(chapter, nextLevel, options = {}) {
+        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+        const payload = {
+            chapter: Number(chapter),
+            unlocked_level: Number(nextLevel),
+            keycard_level: Number(nextLevel),
+            badge_name: options.badgeName || '',
+            accuracy_score: options.accuracy !== undefined ? Number(options.accuracy) : 100,
+            xp_earned: options.xp !== undefined ? Number(options.xp) : 150,
+            credits_earned: options.credits !== undefined ? Number(options.credits) : 100
+        };
+
+        let lastError = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
             try {
                 const res = await fetch('/api/save-progress', {
                     method: 'POST',
@@ -2118,32 +2404,57 @@ class WorldEngine {
                         'Accept': 'application/json',
                         'X-CSRF-TOKEN': csrfToken
                     },
-                    body: JSON.stringify({
-                        chapter: chapter,
-                        badge_name: options.badgeName || '',
-                        accuracy_score: options.accuracy !== undefined ? options.accuracy : 100,
-                        xp_earned: options.xp !== undefined ? options.xp : 150,
-                        credits_earned: options.credits !== undefined ? options.credits : 100
-                    })
+                    body: JSON.stringify(payload)
                 });
                 const data = await res.json();
-                if (data.success && data.data && data.data.user) {
-                    this.credits = parseInt(data.data.user.cyber_credits, 10) || this.credits;
-                    this.score = this.credits;
-                    if (window.uiController) {
-                        window.uiController.currentUser = data.data.user;
-                        window.uiController.updateProfileCard(data.data.user);
-                        if (window.uiController.updateCreditsHUD) {
-                            window.uiController.updateCreditsHUD(this.credits);
+                if (res.ok && data && data.success) {
+                    if (data.data?.user) {
+                        const srvLvl = Math.max(
+                            Number(data.data.user.unlocked_level ?? 0) || 0,
+                            Number(data.data.user.current_chapter ?? 0) || 0,
+                            this.getEffectiveClearanceLevel()
+                        );
+                        this.unlockedLevel = srvLvl;
+                        this.keycardLevel = srvLvl;
+                        this.currentChapter = srvLvl;
+                        this.player.clearanceLevel = srvLvl;
+                        this.credits = Math.max(Number(this.credits ?? 0) || 0, Number(data.data.user.cyber_credits ?? 0) || 0);
+                        this.score = this.credits;
+                        this.pendingSyncChapters = (this.pendingSyncChapters || []).filter(c => c !== Number(chapter));
+                        this.updateDoorStates();
+                        this.updateHUD();
+                        this.saveLocalProgress(data.data.user);
+
+                        if (window.uiController) {
+                            window.uiController.currentUser = data.data.user;
+                            window.uiController.updateProfileCard(data.data.user);
+                            if (window.uiController.updateCreditsHUD) {
+                                window.uiController.updateCreditsHUD(this.credits);
+                            }
                         }
                     }
+                    return data;
                 }
-                return data;
+                lastError = new Error(data?.message || `HTTP ${res.status}`);
             } catch (e) {
-                console.error('[WorldEngine] Gagal menyimpan progres misi:', e);
+                lastError = e;
             }
         }
-        return { success: true };
+
+        console.error('[WorldEngine] Gagal menyimpan progres misi ke server setelah 2 percobaan:', lastError);
+        const pendingSet = new Set(this.pendingSyncChapters || []);
+        pendingSet.add(Number(chapter));
+        this.pendingSyncChapters = [...pendingSet];
+        this.saveLocalProgress();
+        return { success: false, error: lastError ? lastError.message : 'Network error' };
+    }
+
+    /**
+     * Alias kompatibel untuk penyelesaian misi ruangan: mendelegasikan ke unlockNextLevel.
+     */
+    async completeRoomMission(roomId, options = {}) {
+        const chapter = (options.chapter !== undefined) ? Number(options.chapter) : Number(roomId);
+        return this.unlockNextLevel(chapter, options);
     }
 
     /**
@@ -2278,8 +2589,8 @@ class WorldEngine {
             clearanceEl.style.width = `${this.systemClearance}%`;
         }
 
-        // Level clearance aktif (mengambil nilai tertinggi antara clearanceLevel pemain & currentChapter)
-        const level = Math.max(this.player?.clearanceLevel || 0, this.currentChapter || 0);
+        // Level clearance aktif (mengambil nilai tertinggi dari seluruh state progres)
+        const level = this.getEffectiveClearanceLevel();
 
         // Teks level ditulis ke span khusus agar <img> ikon keycard tidak terhapus
         const keycardLevelEl = document.getElementById('hud-keycard-level-text');
@@ -2307,8 +2618,10 @@ class WorldEngine {
             }
         }
 
-        // Update Padlock Status berdasarkan chapter terkunci
-        const isLocked = level <= 0;
+        // Update Padlock Status berdasarkan pintu keluar ruangan saat ini (fallback level <= 0)
+        const currentRoomId = currentRoom ? Number(currentRoom.id) : 0;
+        const roomExitDoor = this.doors.find(d => Number(d.fromRoom) === currentRoomId);
+        const isLocked = roomExitDoor ? Boolean(roomExitDoor.isLocked) : (level <= 0);
         if (window.uiController && typeof window.uiController.updatePadlockStatus === 'function') {
             window.uiController.updatePadlockStatus(isLocked);
         }
@@ -2715,13 +3028,14 @@ class WorldEngine {
     }
 
     renderDoors(ctx) {
-        const activeClearance = Math.max(this.player?.clearanceLevel || 0, this.currentChapter || 0);
+        const activeClearance = this.getEffectiveClearanceLevel();
         this.doors.forEach(d => {
             // Viewport culling untuk pintu (margin aman 350px)
             if (!this.isInViewport(d.x, d.y, d.width, d.height, 350)) return;
 
-            const req = d.requiredLevel ?? d.requiredChapter ?? 0;
-            const isLocked = Boolean(d.isLocked) || (activeClearance < req);
+            const req = Number(d.requiredLevel ?? d.requiredChapter ?? 0) || 0;
+            const isLocked = activeClearance < req;
+            d.isLocked = isLocked;
             const lampColor = isLocked ? '#EF4444' : '#10B981'; // Merah vs Hijau Mint
 
             // Gambar ambang pintu
