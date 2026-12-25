@@ -191,12 +191,18 @@ class UIController {
      */
     async checkExistingSession() {
         try {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
             const res = await fetch('/api/auth?action=check', {
+                credentials: 'same-origin',
                 headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    'X-CSRF-TOKEN': csrfToken,
                     'Accept': 'application/json'
                 }
             });
+            if (!res.ok) {
+                this.switchScreen('screen-login');
+                return;
+            }
             const data = await res.json();
             if (data.success && data.data && data.data.logged_in && data.data.user) {
                 this.currentUser = data.data.user;
@@ -206,6 +212,7 @@ class UIController {
                 this.switchScreen('screen-login');
             }
         } catch (e) {
+            console.warn('[UIController] Session check failed:', e);
             this.switchScreen('screen-login');
         }
     }
@@ -222,15 +229,21 @@ class UIController {
                 if (id === screenId) {
                     el.classList.remove('hidden');
                     el.classList.add('flex');
+                    el.style.display = (id === 'screen-game') ? 'block' : 'flex';
                 } else {
                     el.classList.add('hidden');
                     el.classList.remove('flex');
+                    el.style.display = 'none';
                 }
             }
         });
 
-        if (screenId === 'screen-title') {
-            window.soundEngine.startAmbientBGM();
+        if (screenId === 'screen-title' && window.soundEngine && typeof window.soundEngine.startAmbientBGM === 'function') {
+            try {
+                window.soundEngine.startAmbientBGM();
+            } catch (e) {
+                console.warn('[UIController] Ambient BGM start failed:', e);
+            }
         }
     }
 
@@ -241,6 +254,7 @@ class UIController {
         const nisnInput = document.getElementById('login-nisn');
         const passInput = document.getElementById('login-password');
         const nameInput = document.getElementById('login-name');
+        const authModeEl = document.getElementById('auth-mode');
         const submitBtn = document.getElementById('btn-authenticate');
         const padlock = document.getElementById('padlock-icon');
         const bootBar = document.getElementById('booting-bar-container');
@@ -248,45 +262,79 @@ class UIController {
         const aiMessage = document.getElementById('ai-feedback-message');
         const terminalBox = document.getElementById('terminal-auth-box');
 
-        const nisn = nisnInput.value.trim();
-        const password = passInput.value.trim();
+        const authMode = (authModeEl && authModeEl.value === 'register') ? 'register' : 'login';
+        const defaultBtnLabel = authMode === 'register' ? 'DAFTAR & MASUK' : 'AUTHENTICATE';
+        const restoreSubmitButton = (label = defaultBtnLabel) => {
+            if (!submitBtn) return;
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = `<i class="fas fa-fingerprint mr-2"></i> <span id="btn-auth-text">${label}</span>`;
+        };
+
+        const nisn = nisnInput ? nisnInput.value.trim() : '';
+        const password = passInput ? passInput.value.trim() : '';
         const namaLengkap = nameInput ? nameInput.value.trim() : '';
 
-        if (!nisn || !password) {
-            terminalBox.classList.add('shake-error');
-            setTimeout(() => terminalBox.classList.remove('shake-error'), 400);
-            window.soundEngine.playBuzzer();
-            aiMessage.innerHTML = '<span class="text-rose-400 font-semibold">Akses Ditolak:</span> Mohon isi NISN/ID Agen dan kata sandi protokol keamanan.';
+        if (!nisn || !password || (authMode === 'register' && !namaLengkap)) {
+            if (terminalBox) {
+                terminalBox.classList.add('shake-error');
+                setTimeout(() => terminalBox.classList.remove('shake-error'), 400);
+            }
+            if (window.soundEngine) window.soundEngine.playBuzzer();
+            if (aiMessage) {
+                aiMessage.innerHTML = authMode === 'register'
+                    ? '<span class="text-rose-400 font-semibold">Data Belum Lengkap:</span> Mohon isi NISN, Nama Lengkap, dan kata sandi protokol keamanan.'
+                    : '<span class="text-rose-400 font-semibold">Akses Ditolak:</span> Mohon isi NISN/ID Agen dan kata sandi protokol keamanan.';
+            }
             return;
         }
 
-        submitBtn.disabled = true;
-        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> MEMVERIFIKASI...';
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> MEMVERIFIKASI...';
+        }
 
         try {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+            const authPayload = {
+                action: authMode,
+                nisn: nisn,
+                password: password
+            };
+            if (authMode === 'register') {
+                authPayload.nama_lengkap = namaLengkap;
+            }
+
             const response = await fetch('/api/auth', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    'X-CSRF-TOKEN': csrfToken,
                     'Accept': 'application/json'
                 },
-                body: JSON.stringify({
-                    action: 'login',
-                    nisn: nisn,
-                    password: password,
-                    nama_lengkap: namaLengkap
-                })
+                body: JSON.stringify(authPayload)
             });
 
-            const result = await response.json();
+            let result = null;
+            try {
+                result = await response.json();
+            } catch (parseErr) {
+                throw new Error(`Respons server bukan JSON valid (HTTP ${response.status}).`);
+            }
 
-            if (result.success && result.data && result.data.user) {
+            if (response.ok && result && result.success && result.data && result.data.user) {
                 this.currentUser = result.data.user;
+                const agentDisplayName = this.currentUser.nama_lengkap || this.currentUser.name || nisn;
 
-                if (padlock) padlock.classList.add('padlock-unlocked');
-                window.soundEngine.playUnlock();
-                window.soundEngine.playSuccess();
+                try {
+                    if (padlock) padlock.classList.add('padlock-unlocked');
+                    if (window.soundEngine) {
+                        window.soundEngine.playUnlock();
+                        window.soundEngine.playSuccess();
+                    }
+                } catch (fxErr) {
+                    console.warn('[UIController] Auth sound/icon warning:', fxErr);
+                }
 
                 if (bootBar && bootFill) {
                     bootBar.classList.remove('hidden');
@@ -294,28 +342,57 @@ class UIController {
                     setTimeout(() => { bootFill.style.width = '100%'; }, 50);
                 }
 
-                aiMessage.innerHTML = `<span class="text-emerald-400 font-semibold">Autentikasi Diterima:</span> Selamat datang, Agen ${this.currentUser.nama_lengkap}. Menginisialisasi sistem...`;
+                if (aiMessage) {
+                    aiMessage.innerHTML = `<span class="text-emerald-400 font-semibold">Autentikasi Diterima:</span> Selamat datang, Agen ${agentDisplayName}. Menginisialisasi sistem...`;
+                }
 
                 setTimeout(() => {
-                    this.updateProfileCard(this.currentUser);
-                    this.switchScreen('screen-title');
-                    submitBtn.disabled = false;
-                    submitBtn.innerHTML = '<i class="fas fa-fingerprint mr-2"></i> AUTHENTICATE';
-                    if (padlock) padlock.classList.remove('padlock-unlocked');
-                    if (bootBar) bootBar.classList.add('hidden');
-                }, 1300);
+                    try {
+                        this.updateProfileCard(this.currentUser);
+                        this.switchScreen('screen-title');
+                        restoreSubmitButton('AUTHENTICATE');
+                        if (padlock) padlock.classList.remove('padlock-unlocked');
+                        if (bootBar) bootBar.classList.add('hidden');
+                    } catch (transitionErr) {
+                        console.error('[UIController] Post-login transition error:', transitionErr);
+                        if (bootBar) bootBar.classList.add('hidden');
+                        if (padlock) padlock.classList.remove('padlock-unlocked');
+                        restoreSubmitButton(defaultBtnLabel);
+                        if (aiMessage) {
+                            aiMessage.innerHTML = `<span class="text-rose-400 font-semibold">Gagal Masuk ke Game:</span> ${transitionErr.message || 'Kesalahan inisialisasi antarmuka.'}`;
+                        }
+                    }
+                }, 900);
+
+            } else if (response.ok && result && result.success) {
+                // Registrasi berhasil tanpa auto-login dari backend: pindah ke tab LOGIN & isi NISN
+                if (typeof window.switchAuthTab === 'function') {
+                    window.switchAuthTab('login');
+                } else {
+                    const tabLogin = document.getElementById('tab-login');
+                    if (tabLogin) tabLogin.click();
+                }
+                if (nisnInput) nisnInput.value = nisn;
+                if (passInput) passInput.value = '';
+                if (aiMessage) {
+                    aiMessage.innerHTML = `<span class="text-emerald-400 font-semibold">Registrasi Berhasil:</span> ${result.message || 'Akun agen berhasil dibuat. Silakan login menggunakan NISN dan kata sandi Anda.'}`;
+                }
+                restoreSubmitButton('AUTHENTICATE');
 
             } else {
-                window.soundEngine.playBuzzer();
-                terminalBox.classList.add('shake-error');
-                terminalBox.classList.add('cyber-border-red');
-                setTimeout(() => {
-                    terminalBox.classList.remove('shake-error');
-                    terminalBox.classList.remove('cyber-border-red');
-                }, 600);
+                console.warn('[UIController] Auth rejected:', response.status, result);
+                if (window.soundEngine) window.soundEngine.playBuzzer();
+                if (terminalBox) {
+                    terminalBox.classList.add('shake-error');
+                    terminalBox.classList.add('cyber-border-red');
+                    setTimeout(() => {
+                        terminalBox.classList.remove('shake-error');
+                        terminalBox.classList.remove('cyber-border-red');
+                    }, 600);
+                }
 
-                const errReason = result.details?.reason || '';
-                let feedbackText = result.message || 'Akses ditolak oleh firewall sistem.';
+                const errReason = result?.details?.reason || '';
+                let feedbackText = result?.message || `Akses ditolak oleh firewall sistem (HTTP ${response.status}).`;
 
                 if (errReason === 'WEAK_PASSWORD') {
                     feedbackText = `<span class="text-amber-400 font-semibold"><i class="fas fa-triangle-exclamation mr-1"></i> Sandi Lemah:</span> ${result.message}`;
@@ -323,15 +400,16 @@ class UIController {
                     feedbackText = `<span class="text-rose-400 font-semibold"><i class="fas fa-shield-xmark mr-1"></i> Akses Ditolak:</span> Kata sandi tidak cocok. Silakan coba kembali.`;
                 }
 
-                aiMessage.innerHTML = feedbackText;
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '<i class="fas fa-fingerprint mr-2"></i> AUTHENTICATE';
+                if (aiMessage) aiMessage.innerHTML = feedbackText;
+                restoreSubmitButton(defaultBtnLabel);
             }
         } catch (err) {
-            window.soundEngine.playBuzzer();
-            aiMessage.innerHTML = '<span class="text-rose-400">Kesalahan Jaringan:</span> Gagal menghubungi server database Laragon.';
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<i class="fas fa-fingerprint mr-2"></i> AUTHENTICATE';
+            console.error('[UIController] handleLogin error:', err);
+            if (window.soundEngine) window.soundEngine.playBuzzer();
+            if (aiMessage) {
+                aiMessage.innerHTML = `<span class="text-rose-400 font-semibold">Kesalahan Jaringan/Sistem:</span> ${err.message || 'Gagal menghubungi server.'}`;
+            }
+            restoreSubmitButton(defaultBtnLabel);
         }
     }
 
@@ -339,7 +417,7 @@ class UIController {
      * Memperbarui informasi Profil Agen di pojok kiri atas Title Screen
      */
     updateProfileCard(user) {
-        if (!user) return;
+        if (!user || typeof user !== 'object') return;
         const nameEl = document.getElementById('profile-agent-name');
         const nisnEl = document.getElementById('profile-agent-nisn');
         const rankEl = document.getElementById('profile-agent-rank');
@@ -348,19 +426,29 @@ class UIController {
         const avatarEl = document.getElementById('profile-agent-avatar');
         const chapterEl = document.getElementById('profile-agent-chapter');
 
-        if (nameEl) nameEl.textContent = user.nama_lengkap;
-        if (nisnEl) nisnEl.textContent = `NISN: ${user.nisn}`;
+        const displayName = user.nama_lengkap || user.name || 'Agen Rekrutan';
+        const displayNisn = user.nisn || '-';
+        const rankName = user.rank_info?.name || 'Trainee';
+        const rankColor = user.rank_info?.badge_color || '#38BDF8';
+        const xpValue = Number(user.sleuth_xp ?? 0) || 0;
+        const creditsValue = Number(user.cyber_credits ?? 0) || 0;
+        const selectedChar = (typeof user.selected_character === 'string' && user.selected_character.trim())
+            ? user.selected_character.trim()
+            : 'AG-01';
+        const ch = parseInt(user.current_chapter ?? 0, 10) || 0;
+
+        if (nameEl) nameEl.textContent = displayName;
+        if (nisnEl) nisnEl.textContent = `NISN: ${displayNisn}`;
         if (rankEl) {
-            rankEl.textContent = user.rank_info?.name || 'Trainee';
-            rankEl.style.color = user.rank_info?.badge_color || '#38BDF8';
+            rankEl.textContent = rankName;
+            rankEl.style.color = rankColor;
         }
-        if (xpEl) xpEl.textContent = Number(user.sleuth_xp).toLocaleString();
-        if (creditsEl) creditsEl.textContent = Number(user.cyber_credits).toLocaleString();
+        if (xpEl) xpEl.textContent = xpValue.toLocaleString();
+        if (creditsEl) creditsEl.textContent = creditsValue.toLocaleString();
         if (avatarEl) {
-            avatarEl.textContent = user.selected_character ? user.selected_character.replace('AG-', '') : '01';
+            avatarEl.textContent = selectedChar.replace('AG-', '');
         }
         if (chapterEl) {
-            const ch = parseInt(user.current_chapter, 10);
             chapterEl.textContent = ch === 0 ? 'Prologue: Security Gate' : `Chapter ${ch}`;
         }
     }
@@ -475,6 +563,7 @@ class UIController {
 
         try {
             const res = await fetch('/api/character?action=list', {
+                credentials: 'same-origin',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                     'Accept': 'application/json'
@@ -556,6 +645,7 @@ class UIController {
         try {
             const res = await fetch('/api/character', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
@@ -590,6 +680,7 @@ class UIController {
         try {
             const res = await fetch('/api/character', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
@@ -636,6 +727,7 @@ class UIController {
 
         try {
             const res = await fetch('/api/leaderboard', {
+                credentials: 'same-origin',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
                     'Accept': 'application/json'
@@ -739,31 +831,43 @@ class UIController {
      * Memulai Misi: Memasuki Eksplorasi Interior Markas 2D RPG (Tahap 3 Engine)
      */
     async handleStartMission() {
-        window.soundEngine.playSuccess();
+        try {
+            if (window.soundEngine) window.soundEngine.playSuccess();
+        } catch (audioErr) {
+            console.warn('[UIController] Audio warning saat mulai misi:', audioErr);
+        }
 
         // Ambil data progres game terbaru sebelum masuk kanvas
         try {
             const res = await fetch('/api/game?action=state', {
+                credentials: 'same-origin',
                 headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
                     'Accept': 'application/json'
                 }
             });
-            const data = await res.json();
-            if (data.success && data.data && data.data.user) {
-                this.currentUser = data.data.user;
-                this.updateProfileCard(this.currentUser);
+            if (res.ok) {
+                const data = await res.json();
+                if (data.success && data.data && data.data.user) {
+                    this.currentUser = data.data.user;
+                    this.updateProfileCard(this.currentUser);
+                }
             }
-        } catch (e) {}
-
-        // Ganti tampilan ke Layar Eksplorasi 2D
-        this.switchScreen('screen-game');
-
-        // Inisialisasi atau aktifkan World Engine
-        if (!window.worldEngine) {
-            window.worldEngine = new WorldEngine('world-canvas');
+        } catch (e) {
+            console.warn('[UIController] Gagal sinkronisasi state awal, melanjutkan dengan data lokal:', e);
         }
-        window.worldEngine.start(this.currentUser);
+
+        // Ganti tampilan ke Layar Eksplorasi 2D dan mulai WorldEngine
+        try {
+            this.switchScreen('screen-game');
+            if (!window.worldEngine) {
+                window.worldEngine = new WorldEngine('world-canvas');
+            }
+            window.worldEngine.start(this.currentUser);
+        } catch (startErr) {
+            console.error('[UIController] Gagal memulai WorldEngine:', startErr);
+            alert('Gagal memulai layar permainan: ' + (startErr.message || 'Kesalahan inisialisasi WorldEngine'));
+        }
     }
 
     /**
@@ -787,6 +891,7 @@ class UIController {
             }
             await fetch('/api/auth', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,

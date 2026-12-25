@@ -482,6 +482,7 @@
         try {
             const response = await fetch('/api/save-progress', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: headers,
                 body: JSON.stringify({
                     chapter: MISSION_0.chapter,

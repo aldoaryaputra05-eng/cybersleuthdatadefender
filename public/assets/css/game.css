@@ -465,3 +465,21 @@ html, body {
 .custom-scroll::-webkit-scrollbar-thumb:hover {
     background: #38BDF8;
 }
+
+/* Pastikan screen aktif dan screen tersembunyi tidak bertumpuk oleh inline style / z-index */
+#screen-login.hidden,
+#screen-title.hidden,
+#screen-game.hidden {
+    display: none !important;
+    pointer-events: none !important;
+}
+
+#screen-login:not(.hidden) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow-y: auto;
+    z-index: 30;
+}

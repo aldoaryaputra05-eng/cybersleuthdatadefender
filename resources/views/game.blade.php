@@ -46,7 +46,7 @@
         <!-- =================================================================== -->
         <!-- SCREEN 1: GATEKEEPER LOGIN (SC-01) — FIT 100DVH, SAFE SCROLL MOBILE -->
         <!-- =================================================================== -->
-        <section id="screen-login" class="w-full h-[100dvh] flex items-center justify-center p-4 overflow-y-auto custom-scroll" style="height: 100dvh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; overflow-y: auto;">
+        <section id="screen-login" class="w-full h-[100dvh] flex items-center justify-center p-4 overflow-y-auto custom-scroll">
 
             <!-- Terminal Autentikasi Futuristik -->
             <div id="terminal-auth-box" class="relative my-auto w-full max-w-md p-5 rounded-2xl bg-slate-900/95 cyber-modal cyber-border-blue transition-all duration-300">
@@ -612,6 +612,7 @@
                 }
             }
 
+            window.switchAuthTab = switchAuthTab;
             if (tabLogin && tabRegister) {
                 tabLogin.addEventListener('click', () => switchAuthTab('login'));
                 tabRegister.addEventListener('click', () => switchAuthTab('register'));
@@ -816,6 +817,7 @@
 
             fetch('/api/auth', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
@@ -844,12 +846,23 @@
                     ];
                     screens.forEach(id => {
                         const el = document.getElementById(id);
-                        if (el) el.classList.add('hidden');
+                        if (el) {
+                            el.classList.add('hidden');
+                            el.classList.remove('flex');
+                            el.style.display = 'none';
+                        }
                     });
+
+                    if (window.uiController && typeof window.uiController.switchScreen === 'function') {
+                        window.uiController.currentUser = null;
+                        window.uiController.switchScreen('screen-login');
+                    }
 
                     const loginScreen = document.getElementById('screen-login');
                     if (loginScreen) {
                         loginScreen.classList.remove('hidden');
+                        loginScreen.classList.add('flex');
+                        loginScreen.style.display = 'flex';
                         const bootingBar = document.getElementById('booting-bar-container');
                         if (bootingBar) bootingBar.classList.add('hidden');
                         const bootingBarFill = document.getElementById('booting-bar-fill');
